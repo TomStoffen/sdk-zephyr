@@ -69,15 +69,22 @@ config OSDP_SKIP_MARK_BYTE
 	  completely disable sending/expecting a mark byte to work with
 	  such non-conforming devices.
 
+config OSDP_PSA_BACKEND
+	bool "Use PSA crypto backend for OSDP secure channel"
+	default y if NRF_SECURITY || NORDIC_SECURITY_BACKEND
+	help
+	  Internal helper used to select PSA-based crypto routines when the
+	  legacy Zephyr mbedTLS shim is not available.
+
 config OSDP_SC_ENABLED
 	bool "OSDP Secure Channel"
 	depends on CSPRNG_AVAILABLE
 	default y
-	select CRYPTO
-	select CRYPTO_MBEDTLS_SHIM
-	select MBEDTLS
-	select MBEDTLS_CIPHER_AES_ENABLED
-	select MBEDTLS_CIPHER_CCM_ENABLED
+	select CRYPTO if !OSDP_PSA_BACKEND
+	select CRYPTO_MBEDTLS_SHIM if !OSDP_PSA_BACKEND
+	select MBEDTLS if !OSDP_PSA_BACKEND
+	select MBEDTLS_CIPHER_AES_ENABLED if !OSDP_PSA_BACKEND
+	select MBEDTLS_CIPHER_CCM_ENABLED if !OSDP_PSA_BACKEND
 	help
 	  Secure the OSDP communication channel with encryption and mutual
 	  authentication.
@@ -91,12 +98,16 @@ config OSDP_SC_RETRY_WAIT_SEC
 	  Time in seconds to wait after a secure channel failure, and before
 	  retrying to establish it.
 
+if !OSDP_PSA_BACKEND
+
 config OSDP_CRYPTO_DRV_NAME
 	string "Crypto driver to use with OSDP"
 	default "CRYPTO_MTLS"
 	help
 	  OSDP Secure Channel uses AES-128 to secure communication between
 	  CP and PD. Provide an available crypto driver name here.
+
+endif # !OSDP_PSA_BACKEND
 
 endif # OSDP_SC_ENABLED
 

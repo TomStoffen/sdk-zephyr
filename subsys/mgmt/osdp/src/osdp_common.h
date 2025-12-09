@@ -493,6 +493,7 @@ struct osdp {
 	int num_pd;
 	struct osdp_pd *current_pd;	/* current operational pd's pointer */
 	struct osdp_pd *pd;
+	int bus_owner; /* -1 when no PD holds the shared transport */
 #ifdef CONFIG_OSDP_SC_ENABLED
 	uint8_t sc_master_key[16];
 #endif

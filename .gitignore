@@ -109,3 +109,18 @@ SysbuildKconfigBasic.txt
 SysbuildKconfigBasicNoModules.txt
 TextEncoding.txt
 YAMLLint.txt
+
+# Windows / IDE artifacts
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+.vs/
+*.VC.db
+*.VC.opendb
+*.opendb
+*.suo
+*.user
+
+# Patch/merge leftovers
+*.orig
+*.rej

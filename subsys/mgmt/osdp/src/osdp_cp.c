@@ -70,6 +70,9 @@ static struct osdp_cmd *cp_cmd_alloc(struct osdp_pd *pd)
 	return cmd;
 }
 
+static inline void cp_trace_dump(const char *prefix, struct osdp_pd *pd,
+				const uint8_t *buf, size_t len);
+
 static void cp_cmd_free(struct osdp_pd *pd, struct osdp_cmd *cmd)
 {
 	k_mem_slab_free(&pd->cmd.slab, (void *)cmd);
@@ -604,12 +607,7 @@ static int cp_send_command(struct osdp_pd *pd)
 		return OSDP_CP_ERR_GENERIC;
 	}
 
-	if (IS_ENABLED(CONFIG_OSDP_PACKET_TRACE)) {
-		if (pd->cmd_id != CMD_POLL) {
-			LOG_DBG("bytes sent");
-			osdp_dump(NULL, pd->rx_buf, pd->rx_buf_len);
-		}
-	}
+	cp_trace_dump("OSDP TX", pd, pd->rx_buf, pd->rx_buf_len);
 
 	return OSDP_CP_ERR_NONE;
 }
@@ -628,12 +626,7 @@ static int cp_process_reply(struct osdp_pd *pd)
 	}
 	pd->rx_buf_len += len;
 
-	if (IS_ENABLED(CONFIG_OSDP_PACKET_TRACE)) {
-		if (pd->cmd_id != CMD_POLL) {
-			LOG_DBG("bytes received");
-			osdp_dump(NULL, pd->rx_buf, pd->rx_buf_len);
-		}
-	}
+	cp_trace_dump("OSDP RX", pd, pd->rx_buf, pd->rx_buf_len);
 
 	err = osdp_phy_check_packet(pd, pd->rx_buf, pd->rx_buf_len, &len);
 
@@ -668,12 +661,49 @@ static int cp_process_reply(struct osdp_pd *pd)
 	return err;
 }
 
+static inline void cp_trace_dump(const char *prefix, struct osdp_pd *pd,
+				const uint8_t *buf, size_t len)
+{
+	ARG_UNUSED(pd);
+#if IS_ENABLED(CONFIG_OSDP_PACKET_TRACE)
+	if (buf && len) {
+		LOG_HEXDUMP_DBG(buf, len, prefix);
+	}
+#else
+	ARG_UNUSED(prefix);
+	ARG_UNUSED(len);
+#endif
+}
+
 static void cp_flush_command_queue(struct osdp_pd *pd)
 {
 	struct osdp_cmd *cmd;
 
 	while (cp_cmd_dequeue(pd, &cmd) == 0) {
 		cp_cmd_free(pd, cmd);
+	}
+}
+
+static bool cp_bus_is_busy(struct osdp_pd *pd)
+{
+	struct osdp *ctx = pd_to_osdp(pd);
+
+	return (ctx->bus_owner >= 0) && (ctx->bus_owner != pd->idx);
+}
+
+static void cp_bus_acquire(struct osdp_pd *pd)
+{
+	struct osdp *ctx = pd_to_osdp(pd);
+
+	ctx->bus_owner = pd->idx;
+}
+
+static void cp_bus_release(struct osdp_pd *pd)
+{
+	struct osdp *ctx = pd_to_osdp(pd);
+
+	if (ctx->bus_owner == pd->idx) {
+		ctx->bus_owner = -1;
 	}
 }
 
@@ -728,6 +758,7 @@ static int cp_phy_state_update(struct osdp_pd *pd)
 		pd->phy_state = OSDP_CP_PHY_STATE_SEND_CMD;
 		break;
 	case OSDP_CP_PHY_STATE_ERR:
+		cp_bus_release(pd);
 		ret = OSDP_CP_ERR_GENERIC;
 		break;
 	case OSDP_CP_PHY_STATE_IDLE:
@@ -740,14 +771,20 @@ static int cp_phy_state_update(struct osdp_pd *pd)
 		cp_cmd_free(pd, cmd);
 		/* fall-thru */
 	case OSDP_CP_PHY_STATE_SEND_CMD:
+		if (cp_bus_is_busy(pd)) {
+			ret = OSDP_CP_ERR_INPROG;
+			break;
+		}
 		if (cp_build_packet(pd)) {
 			LOG_ERR("Failed to build packet for CMD(%d)",
 				pd->cmd_id);
 			ret = OSDP_CP_ERR_GENERIC;
 			break;
 		}
+		cp_bus_acquire(pd);
 		if (cp_send_command(pd)) {
 			LOG_ERR("Failed to send CMD(%d)", pd->cmd_id);
+			cp_bus_release(pd);
 			pd->phy_state = OSDP_CP_PHY_STATE_ERR;
 			ret = OSDP_CP_ERR_GENERIC;
 			break;
@@ -765,11 +802,13 @@ static int cp_phy_state_update(struct osdp_pd *pd)
 				pd->sc_tstamp = osdp_millis_now();
 			}
 #endif
+			cp_bus_release(pd);
 			pd->phy_state = OSDP_CP_PHY_STATE_IDLE;
 			break;
 		}
 		if (rc == OSDP_CP_ERR_RETRY_CMD) {
 			LOG_INF("PD busy; retry last command");
+			cp_bus_release(pd);
 			pd->phy_tstamp = osdp_millis_now();
 			pd->phy_state = OSDP_CP_PHY_STATE_WAIT;
 			break;
@@ -785,6 +824,7 @@ static int cp_phy_state_update(struct osdp_pd *pd)
 				pd->channel.flush(pd->channel.data);
 			}
 			cp_flush_command_queue(pd);
+			cp_bus_release(pd);
 			pd->phy_state = OSDP_CP_PHY_STATE_ERR;
 			ret = OSDP_CP_ERR_GENERIC;
 			break;

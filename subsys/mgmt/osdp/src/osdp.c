@@ -8,6 +8,8 @@
 #include <zephyr/init.h>
 #include <zephyr/device.h>
 #include <zephyr/drivers/uart.h>
+#include <zephyr/drivers/gpio.h>
+#include <zephyr/devicetree.h>
 #include <zephyr/sys/ring_buffer.h>
 #include <zephyr/logging/log.h>
 
@@ -38,6 +40,10 @@ struct osdp_device {
 	const struct device *dev;
 	int wait_for_mark;
 	uint8_t last_byte;
+#if DT_NODE_HAS_PROP(DT_NODELABEL(rs485), de_gpios)
+	struct gpio_dt_spec de_gpio;
+	bool de_gpio_ready;
+#endif
 };
 
 static struct osdp osdp_ctx;
@@ -81,7 +87,15 @@ static void osdp_uart_isr(const struct device *dev, void *user_data)
 		if (uart_irq_tx_ready(dev)) {
 			len = ring_buf_get(&p->tx_buf, buf, 1);
 			if (!len) {
-				uart_irq_tx_disable(dev);
+				/* No more data to send; wait for hardware to finish then drop DE */
+				if (uart_irq_tx_complete(dev)) {
+					uart_irq_tx_disable(dev);
+#if DT_NODE_HAS_PROP(DT_NODELABEL(rs485), de_gpios)
+					if (p->de_gpio_ready) {
+						gpio_pin_set_dt(&p->de_gpio, 0);
+					}
+#endif
+				}
 			} else {
 				uart_fifo_fill(dev, buf, 1);
 			}
@@ -107,6 +121,13 @@ static int osdp_uart_send(void *data, uint8_t *buf, int len)
 	int sent = 0;
 	struct osdp_device *p = data;
 
+#if DT_NODE_HAS_PROP(DT_NODELABEL(rs485), de_gpios)
+	/* Enable RS-485 driver before starting TX */
+	if (p->de_gpio_ready) {
+		gpio_pin_set_dt(&p->de_gpio, 1);
+	}
+#endif
+
 	sent = (int)ring_buf_put(&p->tx_buf, buf, len);
 	uart_irq_tx_enable(p->dev);
 	return sent;
@@ -116,9 +137,17 @@ static void osdp_uart_flush(void *data)
 {
 	struct osdp_device *p = data;
 
-	p->wait_for_mark = 1;
+	/* If skipping the OSDP mark byte, don't gate RX after flush */
+	p->wait_for_mark = IS_ENABLED(CONFIG_OSDP_SKIP_MARK_BYTE) ? 0 : 1;
 	ring_buf_reset(&p->tx_buf);
 	ring_buf_reset(&p->rx_buf);
+
+#if DT_NODE_HAS_PROP(DT_NODELABEL(rs485), de_gpios)
+	/* Ensure RS-485 driver is disabled when flushing */
+	if (p->de_gpio_ready) {
+		gpio_pin_set_dt(&p->de_gpio, 0);
+	}
+#endif
 }
 
 struct osdp *osdp_get_ctx()
@@ -143,6 +172,7 @@ static struct osdp *osdp_build_ctx(struct osdp_channel *channel)
 	ctx = &osdp_ctx;
 	ctx->num_pd = CONFIG_OSDP_NUM_CONNECTED_PD;
 	ctx->pd = &osdp_pd_ctx[0];
+	ctx->bus_owner = -1;
 	SET_CURRENT_PD(ctx, 0);
 
 	for (i = 0; i < CONFIG_OSDP_NUM_CONNECTED_PD; i++) {
@@ -219,7 +249,26 @@ static int osdp_init(void)
 	while (uart_irq_rx_ready(p->dev)) {
 		uart_fifo_read(p->dev, &c, 1);
 	}
-	p->wait_for_mark = 1;
+	/* If skipping the OSDP mark byte, start receiving immediately */
+	p->wait_for_mark = IS_ENABLED(CONFIG_OSDP_SKIP_MARK_BYTE) ? 0 : 1;
+
+#if DT_NODE_HAS_PROP(DT_NODELABEL(rs485), de_gpios)
+	/* Configure RS-485 DE control pin */
+	p->de_gpio_ready = false;
+	p->de_gpio = (struct gpio_dt_spec)GPIO_DT_SPEC_GET(DT_NODELABEL(rs485), de_gpios);
+	if (device_is_ready(p->de_gpio.port)) {
+		if (gpio_pin_configure_dt(&p->de_gpio, GPIO_OUTPUT_INACTIVE) == 0) {
+			p->de_gpio_ready = true;
+		}
+	}
+	/* If board uses auto-direction transceiver, disable software DE/RE control */
+#if DT_NODE_HAS_PROP(DT_NODELABEL(rs485), auto_dir)
+	if (DT_PROP(DT_NODELABEL(rs485), auto_dir)) {
+		p->de_gpio_ready = false;
+		LOG_INF("OSDP: RS-485 auto-direction enabled; DE GPIO control disabled");
+	}
+#endif
+#endif
 
 	/* Both TX and RX are interrupt driven */
 	uart_irq_rx_enable(p->dev);
