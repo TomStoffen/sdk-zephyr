@@ -118,6 +118,14 @@ int osdp_extract_address(int *address)
 	return (pd_offset == CONFIG_OSDP_NUM_CONNECTED_PD) ? 0 : -1;
 }
 
+static inline bool osdp_pd_mask_enabled(const struct osdp *ctx, int idx)
+{
+	if (!ctx || idx < 0 || idx >= ctx->num_pd) {
+		return false;
+	}
+	return (ctx->active_pd_mask & BIT(idx)) != 0U;
+}
+
 static inline bool check_buf_len(int need, int have)
 {
 	if (need > have) {
@@ -742,6 +750,12 @@ static inline void cp_set_offline(struct osdp_pd *pd)
 	}
 }
 
+static inline void cp_mark_cmd_timeout(struct osdp_pd *pd)
+{
+	pd->last_cmd_timeout_ms = osdp_millis_now();
+	pd->last_timeout_cmd = (uint8_t)pd->cmd_id;
+}
+
 #ifdef CONFIG_OSDP_SC_ENABLED
 static inline bool cp_sc_should_retry(struct osdp_pd *pd)
 {
@@ -822,9 +836,14 @@ static int cp_phy_state_update(struct osdp_pd *pd)
 		}
 		if (rc == OSDP_CP_ERR_GENERIC || rc == OSDP_CP_ERR_UNKNOWN ||
 		    osdp_millis_since(pd->phy_tstamp) > OSDP_RESP_TOUT_MS) {
+			bool resp_timed_out =
+				osdp_millis_since(pd->phy_tstamp) > OSDP_RESP_TOUT_MS;
 			if (rc != OSDP_CP_ERR_GENERIC) {
 				LOG_ERR("Response timeout for CMD(%02x)",
 					pd->cmd_id);
+			}
+			if (resp_timed_out || rc == OSDP_CP_ERR_UNKNOWN) {
+				cp_mark_cmd_timeout(pd);
 			}
 			pd->rx_buf_len = 0;
 			if (pd->channel.flush) {
@@ -1047,6 +1066,9 @@ static int osdp_cp_send_command_keyset(struct osdp_cmd_keyset *p)
 	struct osdp *ctx = osdp_get_ctx();
 
 	for (i = 0; i < NUM_PD(ctx); i++) {
+		if (!osdp_pd_mask_enabled(ctx, i)) {
+			continue;
+		}
 		pd = osdp_to_pd(ctx, i);
 		if (!ISSET_FLAG(pd, PD_FLAG_SC_ACTIVE)) {
 			LOG_WRN("master_key based key set can be performed only"
@@ -1059,6 +1081,9 @@ static int osdp_cp_send_command_keyset(struct osdp_cmd_keyset *p)
 		"all connected PDs will be affected.");
 
 	for (i = 0; i < NUM_PD(ctx); i++) {
+		if (!osdp_pd_mask_enabled(ctx, i)) {
+			continue;
+		}
 		pd = osdp_to_pd(ctx, i);
 		cmd[i] = cp_cmd_alloc(pd);
 		if (cmd[i] == NULL) {
@@ -1070,6 +1095,9 @@ static int osdp_cp_send_command_keyset(struct osdp_cmd_keyset *p)
 	}
 
 	for (i = 0; i < NUM_PD(ctx); i++) {
+		if (!osdp_pd_mask_enabled(ctx, i)) {
+			continue;
+		}
 		pd = osdp_to_pd(ctx, i);
 		if (res == 0) {
 			cp_cmd_enqueue(pd, cmd[i]);
@@ -1098,6 +1126,9 @@ void osdp_update(struct osdp *ctx)
 	int i;
 
 	for (i = 0; i < NUM_PD(ctx); i++) {
+		if (!osdp_pd_mask_enabled(ctx, i)) {
+			continue;
+		}
 		SET_CURRENT_PD(ctx, i);
 		state_update(GET_CURRENT_PD(ctx));
 	}
@@ -1126,6 +1157,34 @@ void osdp_cp_set_event_callback(cp_event_callback_t cb, void *arg)
 
 	ctx->event_callback = cb;
 	ctx->event_callback_arg = arg;
+}
+
+int osdp_cp_set_pd_mask(uint32_t mask)
+{
+	struct osdp *ctx = osdp_get_ctx();
+	uint32_t allowed;
+	int i;
+
+	if (!ctx) {
+		return -EINVAL;
+	}
+	allowed = PD_MASK(ctx);
+	mask &= allowed;
+	if (ctx->active_pd_mask == mask) {
+		return 0;
+	}
+	ctx->active_pd_mask = mask;
+	for (i = 0; i < ctx->num_pd; i++) {
+		if (osdp_pd_mask_enabled(ctx, i)) {
+			continue;
+		}
+		struct osdp_pd *pd = osdp_to_pd(ctx, i);
+		cp_flush_command_queue(pd);
+		cp_bus_release(pd);
+		cp_set_offline(pd);
+		osdp_phy_state_reset(pd);
+	}
+	return 0;
 }
 
 static enum osdp_pd_status_code cp_state_to_status(enum osdp_cp_state_e state)
@@ -1158,6 +1217,10 @@ int osdp_cp_send_command(int pd, struct osdp_cmd *cmd)
 
 	if (pd < 0 || pd >= NUM_PD(ctx)) {
 		LOG_ERR("Invalid PD number");
+		return -1;
+	}
+	if (!osdp_pd_mask_enabled(ctx, pd)) {
+		LOG_WRN("PD %d disabled by mask", pd);
 		return -1;
 	}
 	if (osdp_to_pd(ctx, pd)->state != OSDP_CP_STATE_ONLINE) {
@@ -1220,5 +1283,7 @@ int osdp_cp_get_pd_status(int pd, struct osdp_pd_status *info)
 	info->last_nak = device->last_nak;
 	info->last_state_ms = device->last_state_change;
 	info->last_reply_ms = device->last_reply_ms;
+	info->last_cmd_timeout_ms = device->last_cmd_timeout_ms;
+	info->last_timeout_cmd = device->last_timeout_cmd;
 	return 0;
 }

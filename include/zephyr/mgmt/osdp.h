@@ -403,6 +403,8 @@ struct osdp_pd_status {
 	enum osdp_pd_nak_code_e last_nak;
 	int64_t last_state_ms;
 	int64_t last_reply_ms;
+	int64_t last_cmd_timeout_ms;
+	uint8_t last_timeout_cmd;
 };
 
 /**
@@ -495,6 +497,19 @@ int osdp_cp_send_command(int pd, struct osdp_cmd *cmd);
  * @retval -EINVAL if the PD index is invalid
  */
 int osdp_cp_get_pd_status(int pd, struct osdp_pd_status *info);
+
+/**
+ * @brief Enable or disable PD indices handled by the CP.
+ *
+ * Bits [pd] set in @p mask keep that PD active; cleared bits skip polling.
+ * Extra bits beyond the configured PD count are ignored.
+ *
+ * @param mask Bitmask of enabled PD offsets (bit0 -> PD0, etc.).
+ *
+ * @retval 0 on success
+ * @retval -EINVAL if context is unavailable
+ */
+int osdp_cp_set_pd_mask(uint32_t mask);
 
 
 /**

@@ -9,12 +9,12 @@
 
 #include <zephyr/mgmt/osdp.h>
 #include <zephyr/sys/__assert.h>
+#include <zephyr/sys/util.h>
 
 #define OSDP_RESP_TOUT_MS              (200)
-#define OSDP_ONLINE_RETRY_WAIT_MAX_MS  (300 * 1000)
+#define OSDP_ONLINE_RETRY_WAIT_MAX_MS  (30 * 1000)
 #define OSDP_PACKET_BUF_SIZE           CONFIG_OSDP_UART_BUFFER_LENGTH
 #define OSDP_PD_SC_TIMEOUT_MS          (800)
-#define OSDP_ONLINE_RETRY_WAIT_MAX_MS  (300 * 1000)
 #define OSDP_PD_MAX                    CONFIG_OSDP_NUM_CONNECTED_PD
 
 #define OSDP_QUEUE_SLAB_SIZE \
@@ -424,6 +424,8 @@ struct osdp_pd {
 	enum osdp_pd_nak_code_e last_nak;
 	int64_t last_state_change;
 	int64_t last_reply_ms;
+	int64_t last_cmd_timeout_ms;
+	uint8_t last_timeout_cmd;
 	uint8_t ephemeral_data[OSDP_EPHEMERAL_DATA_MAX_LEN];
 
 	struct osdp_channel channel;
@@ -447,6 +449,7 @@ struct osdp {
 	int magic;
 	uint32_t flags;
 	int num_pd;
+	uint32_t active_pd_mask;
 	struct osdp_pd *current_pd;	/* current operational pd's pointer */
 	struct osdp_pd *pd;
 	int bus_owner; /* -1 when no PD holds the shared transport */

@@ -171,6 +171,7 @@ static struct osdp *osdp_build_ctx(struct osdp_channel *channel)
 #endif
 	ctx = &osdp_ctx;
 	ctx->num_pd = CONFIG_OSDP_NUM_CONNECTED_PD;
+	ctx->active_pd_mask = PD_MASK(ctx);
 	ctx->pd = &osdp_pd_ctx[0];
 	ctx->bus_owner = -1;
 	SET_CURRENT_PD(ctx, 0);
@@ -185,6 +186,8 @@ static struct osdp *osdp_build_ctx(struct osdp_channel *channel)
 		pd->last_nak = OSDP_PD_NAK_NONE;
 		pd->last_state_change = osdp_millis_now();
 		pd->last_reply_ms = 0;
+		pd->last_cmd_timeout_ms = 0;
+		pd->last_timeout_cmd = 0;
 		if (IS_ENABLED(CONFIG_OSDP_SKIP_MARK_BYTE)) {
 			SET_FLAG(pd, PD_FLAG_PKT_SKIP_MARK);
 		}
