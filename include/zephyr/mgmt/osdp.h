@@ -364,6 +364,48 @@ struct osdp_event {
 };
 
 /**
+ * @brief Possible PD NAK reasons (see OSDP spec Annex B.5)
+ */
+enum osdp_pd_nak_code_e {
+	OSDP_PD_NAK_NONE = 0,
+	OSDP_PD_NAK_MSG_CHK,
+	OSDP_PD_NAK_CMD_LEN,
+	OSDP_PD_NAK_CMD_UNKNOWN,
+	OSDP_PD_NAK_SEQ_NUM,
+	OSDP_PD_NAK_SC_UNSUP,
+	OSDP_PD_NAK_SC_COND,
+	OSDP_PD_NAK_BIO_TYPE,
+	OSDP_PD_NAK_BIO_FMT,
+	OSDP_PD_NAK_RECORD,
+	OSDP_PD_NAK_SENTINEL,
+};
+
+/**
+ * @brief Simplified PD status codes exposed to applications
+ */
+enum osdp_pd_status_code {
+	OSDP_PD_STATUS_OFFLINE = 0,
+	OSDP_PD_STATUS_INIT,
+	OSDP_PD_STATUS_IDREQ,
+	OSDP_PD_STATUS_CAPDET,
+	OSDP_PD_STATUS_SECURE,
+	OSDP_PD_STATUS_ONLINE,
+};
+
+/**
+ * @brief Snapshot of CP side information about a PD
+ */
+struct osdp_pd_status {
+	uint8_t address;
+	enum osdp_pd_status_code state;
+	uint8_t last_cmd;
+	uint8_t last_reply;
+	enum osdp_pd_nak_code_e last_nak;
+	int64_t last_state_ms;
+	int64_t last_reply_ms;
+};
+
+/**
  * @brief Callback for PD command notifications. After it has been registered
  * with `osdp_pd_set_command_callback`, this method is invoked when the PD
  * receives a command from the CP.
@@ -442,6 +484,17 @@ int osdp_pd_notify_event(const struct osdp_event *event);
  * queue. The command itself can fail due to various reasons.
  */
 int osdp_cp_send_command(int pd, struct osdp_cmd *cmd);
+
+/**
+ * @brief Obtain current CP-side view of a PD.
+ *
+ * @param pd    Offset (0-indexed) into @kconfig{OSDP_PD_ADDRESS_LIST}.
+ * @param info  Pointer to status struct to fill.
+ *
+ * @retval 0 on success
+ * @retval -EINVAL if the PD index is invalid
+ */
+int osdp_cp_get_pd_status(int pd, struct osdp_pd_status *info);
 
 
 /**

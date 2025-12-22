@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+#include <errno.h>
 #include <stdlib.h>
 #include <zephyr/logging/log.h>
 LOG_MODULE_DECLARE(osdp, CONFIG_OSDP_LOG_LEVEL);
@@ -352,6 +353,8 @@ static int cp_decode_response(struct osdp_pd *pd, uint8_t *buf, int len)
 	int ret = OSDP_CP_ERR_GENERIC, pos = 0, t1, t2;
 	struct osdp_event event;
 
+	pd->last_nak = OSDP_PD_NAK_NONE;
+
 	pd->reply_id = buf[pos++];
 	len--;		/* consume reply id from the head */
 
@@ -366,6 +369,7 @@ static int cp_decode_response(struct osdp_pd *pd, uint8_t *buf, int len)
 		if (len != REPLY_NAK_DATA_LEN) {
 			break;
 		}
+		pd->last_nak = (enum osdp_pd_nak_code_e)buf[pos];
 		LOG_WRN("PD replied with NAK(%d) for CMD(%02x)",
 			buf[pos], pd->cmd_id);
 		ret = OSDP_CP_ERR_NONE;
@@ -560,6 +564,8 @@ static int cp_decode_response(struct osdp_pd *pd, uint8_t *buf, int len)
 		LOG_DBG("CMD(%02x) REPLY(%02x)", pd->cmd_id, pd->reply_id);
 	}
 
+	pd->last_reply_ms = osdp_millis_now();
+
 	return ret;
 }
 
@@ -710,6 +716,7 @@ static void cp_bus_release(struct osdp_pd *pd)
 static inline void cp_set_state(struct osdp_pd *pd, enum osdp_cp_state_e state)
 {
 	pd->state = state;
+	pd->last_state_change = osdp_millis_now();
 	CLEAR_FLAG(pd, PD_FLAG_AWAIT_RESP);
 }
 
@@ -1121,6 +1128,28 @@ void osdp_cp_set_event_callback(cp_event_callback_t cb, void *arg)
 	ctx->event_callback_arg = arg;
 }
 
+static enum osdp_pd_status_code cp_state_to_status(enum osdp_cp_state_e state)
+{
+	switch (state) {
+	case OSDP_CP_STATE_ONLINE:
+		return OSDP_PD_STATUS_ONLINE;
+	case OSDP_CP_STATE_INIT:
+		return OSDP_PD_STATUS_INIT;
+	case OSDP_CP_STATE_IDREQ:
+		return OSDP_PD_STATUS_IDREQ;
+	case OSDP_CP_STATE_CAPDET:
+		return OSDP_PD_STATUS_CAPDET;
+	case OSDP_CP_STATE_SC_INIT:
+	case OSDP_CP_STATE_SC_CHLNG:
+	case OSDP_CP_STATE_SC_SCRYPT:
+	case OSDP_CP_STATE_SET_SCBK:
+		return OSDP_PD_STATUS_SECURE;
+	case OSDP_CP_STATE_OFFLINE:
+	default:
+		return OSDP_PD_STATUS_OFFLINE;
+	}
+}
+
 int osdp_cp_send_command(int pd, struct osdp_cmd *cmd)
 {
 	struct osdp *ctx = osdp_get_ctx();
@@ -1168,5 +1197,28 @@ int osdp_cp_send_command(int pd, struct osdp_cmd *cmd)
 	memcpy(p, cmd, sizeof(struct osdp_cmd));
 	p->id = cmd_id; /* translate to internal */
 	cp_cmd_enqueue(osdp_to_pd(ctx, pd), p);
+	return 0;
+}
+
+int osdp_cp_get_pd_status(int pd, struct osdp_pd_status *info)
+{
+	struct osdp *ctx = osdp_get_ctx();
+	struct osdp_pd *device;
+
+	if (info == NULL) {
+		return -EINVAL;
+	}
+	if (pd < 0 || pd >= NUM_PD(ctx)) {
+		return -EINVAL;
+	}
+
+	device = osdp_to_pd(ctx, pd);
+	info->address = device->address;
+	info->state = cp_state_to_status(device->state);
+	info->last_cmd = (uint8_t)device->cmd_id;
+	info->last_reply = (uint8_t)device->reply_id;
+	info->last_nak = device->last_nak;
+	info->last_state_ms = device->last_state_change;
+	info->last_reply_ms = device->last_reply_ms;
 	return 0;
 }

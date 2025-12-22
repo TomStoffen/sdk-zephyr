@@ -128,53 +128,6 @@
 #define PD_FLAG_INSTALL_MODE    0x40000000 /* PD is in install mode */
 #define PD_FLAG_PD_MODE         0x80000000 /* device is setup as PD */
 
-enum osdp_pd_nak_code_e {
-	/**
-	 * @brief Dummy
-	 */
-	OSDP_PD_NAK_NONE,
-	/**
-	 * @brief Message check character(s) error (bad cksum/crc)
-	 */
-	OSDP_PD_NAK_MSG_CHK,
-	/**
-	 * @brief Command length error
-	 */
-	OSDP_PD_NAK_CMD_LEN,
-	/**
-	 * @brief Unknown Command Code – Command not implemented by PD
-	 */
-	OSDP_PD_NAK_CMD_UNKNOWN,
-	/**
-	 * @brief Unexpected sequence number detected in the header
-	 */
-	OSDP_PD_NAK_SEQ_NUM,
-	/**
-	 * @brief Unexpected sequence number detected in the header
-	 */
-	OSDP_PD_NAK_SC_UNSUP,
-	/**
-	 * @brief unsupported security block or security conditions not met
-	 */
-	OSDP_PD_NAK_SC_COND,
-	/**
-	 * @brief BIO_TYPE not supported
-	 */
-	OSDP_PD_NAK_BIO_TYPE,
-	/**
-	 * @brief BIO_FORMAT not supported
-	 */
-	OSDP_PD_NAK_BIO_FMT,
-	/**
-	 * @brief Unable to process command record
-	 */
-	OSDP_PD_NAK_RECORD,
-	/**
-	 * @brief Dummy
-	 */
-	OSDP_PD_NAK_SENTINEL
-};
-
 enum osdp_pd_state_e {
 	OSDP_PD_STATE_IDLE,
 	OSDP_PD_STATE_SEND_REPLY,
@@ -468,6 +421,9 @@ struct osdp_pd {
 
 	int cmd_id;
 	int reply_id;
+	enum osdp_pd_nak_code_e last_nak;
+	int64_t last_state_change;
+	int64_t last_reply_ms;
 	uint8_t ephemeral_data[OSDP_EPHEMERAL_DATA_MAX_LEN];
 
 	struct osdp_channel channel;
